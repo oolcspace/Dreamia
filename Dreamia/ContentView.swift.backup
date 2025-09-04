@@ -1,0 +1,1441 @@
+//
+//  ContentView.swift
+//  Dreamia
+//
+//  Created by Yepei Wang on 6/30/25.
+//
+
+import SwiftUI
+
+// ImageData 结构体：用于封装单张图片的ID和数据
+struct ImageData: Identifiable, Codable {
+    let id: UUID
+    let data: Data
+}
+
+// JournalBlock 枚举：定义梦境内容的块类型
+enum JournalBlock: Identifiable, Codable {
+    case text(id: UUID, content: String)
+    case simulatedAudio(id: UUID)
+    case imageRow(id: UUID, images: [ImageData]) // 新增：图片行，包含多张图片
+
+    var id: UUID {
+        switch self {
+        case .text(let id, _): return id
+        case .simulatedAudio(let id): return id
+        case .imageRow(let id, _): return id
+        }
+    }
+}
+
+// 梦境记录数据模型
+struct DreamEntry: Identifiable, Codable {
+    let id: UUID
+    let date: Date
+    var blocks: [JournalBlock] // 存储梦境的块序列
+    
+    init(id: UUID = UUID(), date: Date, blocks: [JournalBlock] = []) {
+        self.id = id
+        self.date = date
+        self.blocks = blocks
+    }
+    
+    var dateString: String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "dd/MM/yyyy"
+        return formatter.string(from: date)
+    }
+    
+    // 获取第一个文本块的内容，用于摘要显示
+    var firstTextContent: String? {
+        for block in blocks {
+            if case .text(_, let content) = block {
+                return content
+            }
+        }
+        return nil
+    }
+}
+
+
+
+// 数据管理器
+class DreamManager: ObservableObject {
+    @Published var dreams: [DreamEntry] = []
+    
+    private let userDefaults = UserDefaults.standard
+    private let dreamsKey = "SavedDreams"
+    
+    init() {
+        loadDreams()
+    }
+    
+    func saveDreams() {
+        if let encoded = try? JSONEncoder().encode(dreams) {
+            userDefaults.set(encoded, forKey: dreamsKey)
+        }
+    }
+    
+    func loadDreams() {
+        if let savedDreamsData = userDefaults.data(forKey: dreamsKey) {
+            if let decodedDreams = try? JSONDecoder().decode([DreamEntry].self, from: savedDreamsData) {
+                dreams = decodedDreams.sorted(by: { $0.date > $1.date })
+            }
+        }
+    }
+    
+    func addDream(_ dream: DreamEntry) {
+        dreams.append(dream)
+        dreams.sort(by: { $0.date > $1.date })
+        saveDreams()
+    }
+    
+    func updateDream(_ dream: DreamEntry) {
+        if let index = dreams.firstIndex(where: { $0.id == dream.id }) {
+            dreams[index] = dream
+            dreams.sort(by: { $0.date > $1.date })
+            saveDreams()
+        }
+    }
+    
+    func deleteDream(at offsets: IndexSet) {
+        dreams.remove(atOffsets: offsets)
+        saveDreams()
+    }
+    
+    func getDreamForToday() -> DreamEntry? {
+        let calendar = Calendar.current
+        return dreams.first(where: { calendar.isDateInToday($0.date) })
+    }
+}
+
+// 自定义书签形状
+struct CustomBookmarkShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        
+        let totalWidth = rect.width // 这是BookmarkStickyNoteView的frame宽度 (例如 140)
+        let totalHeight = rect.height
+        
+        // 我们希望矩形主体的原始宽度保持不变 (例如 80)
+        let desiredBodyWidth: CGFloat = 80.0 
+        // 计算矩形主体在总宽度中居中的起始X坐标
+        let xOffset = (totalWidth - desiredBodyWidth) / 2.0 
+        
+        // 矩形主体的高度，例如占总高度的 50%
+        let mainBodyHeight = totalHeight * 0.5 
+        
+        // 绘制矩形主体
+        // 矩形的x范围现在是 xOffset 到 xOffset + desiredBodyWidth
+        path.addRect(CGRect(x: xOffset, y: 0, width: desiredBodyWidth, height: mainBodyHeight)) 
+        
+        // 三个圆形的参数
+        // 增加圆形半径，使其更大且重叠更多，基于期望的主体宽度计算半径
+        let circleRadius = desiredBodyWidth * 0.4
+        
+        // 圆心Y坐标：使其与矩形底部边缘对齐
+        let circleCenterY = mainBodyHeight 
+        
+        // 左下角圆形
+        // 圆心精确地在矩形左下角顶点 (xOffset, mainBodyHeight)
+        let leftCircleCenter = CGPoint(x: xOffset, y: circleCenterY)
+        let leftCirclePath = Path(ellipseIn: CGRect(
+            x: leftCircleCenter.x - circleRadius, 
+            y: leftCircleCenter.y - circleRadius, 
+            width: circleRadius * 2,
+            height: circleRadius * 2
+        ))
+        path.addPath(leftCirclePath) 
+        
+        // 中间圆形
+        // 圆心在矩形底部中心 (xOffset + desiredBodyWidth/2, mainBodyHeight)
+        let centerCircleCenter = CGPoint(x: xOffset + desiredBodyWidth / 2.0, y: circleCenterY + circleRadius * 0.8)
+        let centerCirclePath = Path(ellipseIn: CGRect(
+            x: centerCircleCenter.x - circleRadius,
+            y: centerCircleCenter.y - circleRadius,
+            width: circleRadius * 2,
+            height: circleRadius * 2
+        ))
+        path.addPath(centerCirclePath) 
+        
+        // 右下角圆形
+        // 圆心精确地在矩形右下角顶点 (xOffset + desiredBodyWidth, mainBodyHeight)
+        let rightCircleCenter = CGPoint(x: xOffset + desiredBodyWidth, y: circleCenterY)
+        let rightCirclePath = Path(ellipseIn: CGRect(
+            x: rightCircleCenter.x - circleRadius,
+            y: rightCircleCenter.y - circleRadius,
+            width: circleRadius * 2,
+            height: circleRadius * 2
+        ))
+        path.addPath(rightCirclePath) 
+        
+        return path 
+    }
+}
+
+
+// 新的书签签纸视图
+struct BookmarkStickyNoteView: View {
+    let offset: CGFloat
+    
+    var body: some View {
+        VStack(spacing: 0) {
+            CustomBookmarkShape()
+                .fill(
+                    LinearGradient(
+                        gradient: Gradient(colors: [Color.pink.opacity(0.8), Color.purple.opacity(0.9)]),
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .frame(width: 180, height: 250)
+                .overlay(
+                    VStack(spacing: 2) {
+                        // 从上往下的垂直文字："今日运势"
+                        VStack(spacing: 1) {
+                            Text("今")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(.yellow)
+                            Text("日")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(.yellow)
+                            Text("运")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(.yellow)
+                            Text("势")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(.yellow)
+                        }
+                        .padding(.top, 15) // 确保文字在可见区域
+                        
+                        Spacer()
+                        
+                        // 底部装饰
+                        Text("🌙")
+                            .font(.system(size: 14))
+                            .padding(.bottom, 30)
+                    }
+                )
+                .shadow(color: .black.opacity(0.3), radius: 4, x: 1, y: 2)
+        }
+        .scaleEffect(1 + Double(offset) / 1000)
+    }
+}
+
+// 梦境分析相关数据模型
+struct DreamKeyword: Identifiable {
+    let id = UUID()
+    let text: String
+    let color: Color
+}
+
+struct DreamQuestion: Identifiable {
+    let id = UUID()
+    let question: String
+    let options: [String]
+}
+
+struct DreamAnalysisResult {
+    let title: String
+    let description: String
+    let insights: [String]
+    let recommendations: [String]
+}
+
+// 梦境分析管理器
+class DreamAnalysisManager: ObservableObject {
+    @Published var keywords: [DreamKeyword] = []
+    @Published var questions: [DreamQuestion] = []
+    @Published var currentQuestionIndex = 0
+    @Published var answers: [String] = []
+    @Published var analysisResult: DreamAnalysisResult?
+    @Published var isLoading = false
+    
+    func startAnalysis(dreamEntry: DreamEntry) {
+        isLoading = true
+        
+        // 模拟发送梦境数据到后端并获取关键词
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            // 使用fake数据
+            self.keywords = [
+                DreamKeyword(text: "飞翔", color: .blue),
+                DreamKeyword(text: "神秘", color: .purple),
+                DreamKeyword(text: "光芒", color: .yellow)
+            ]
+            
+            // 获取问题
+            self.questions = [
+                DreamQuestion(question: "在梦中，你感受到的最强烈的情感是什么？", 
+                            options: ["快乐", "恐惧", "好奇", "平静"]),
+                DreamQuestion(question: "梦境中的环境让你联想到什么？", 
+                            options: ["童年回忆", "未来愿景", "内心恐惧", "潜在渴望"]),
+                DreamQuestion(question: "你认为这个梦境想要传达什么信息？", 
+                            options: ["需要改变", "内心平衡", "追求自由", "寻找答案"])
+            ]
+            
+            self.currentQuestionIndex = 0
+            self.answers = []
+            self.isLoading = false
+        }
+    }
+    
+    func answerQuestion(_ answer: String) {
+        answers.append(answer)
+        currentQuestionIndex += 1
+        
+        if currentQuestionIndex >= questions.count {
+            // 所有问题回答完毕，生成分析结果
+            generateAnalysisResult()
+        }
+    }
+    
+    private func generateAnalysisResult() {
+        isLoading = true
+        
+        // 模拟后端分析
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            self.analysisResult = DreamAnalysisResult(
+                title: "梦境解析：探索内心的飞翔之旅",
+                description: "您的梦境反映了对自由和探索的深层渴望。飞翔象征着突破束缚的愿望，而神秘元素暗示着您对未知世界的好奇心。",
+                insights: [
+                    "您正处于人生的转折点，渴望新的开始",
+                    "内心对创造性表达有强烈需求",
+                    "需要更多的个人空间和自主权"
+                ],
+                recommendations: [
+                    "尝试新的创意活动，如绘画或写作",
+                    "为自己安排一次独自旅行",
+                    "考虑学习新技能或爱好"
+                ]
+            )
+            self.isLoading = false
+        }
+    }
+    
+    func reset() {
+        keywords = []
+        questions = []
+        currentQuestionIndex = 0
+        answers = []
+        analysisResult = nil
+        isLoading = false
+    }
+}
+
+struct ContentView: View {
+    @StateObject private var dreamManager = DreamManager()
+    @State private var showingJournalView = false
+    @State private var showingMagicView = false // 恢复：黄色标签连接到MagicWorldView
+    @State private var showingDreamAnalysis = false // 新增：书签连接到梦境分析
+    @State private var noteOffset: CGFloat = 0
+    @State private var isDragging = false
+    
+    // 新增：第二个签纸的状态
+    @State private var bookmarkOffset: CGFloat = 0
+    @State private var isBookmarkDragging = false
+    
+    private let noteThreshold: CGFloat = 100 // 拖拽阈值
+    
+    var body: some View {
+        NavigationView {
+            ZStack {
+                // 主界面内容
+                VStack(spacing: 20) {
+                    // 状态栏和标题
+                    HStack {
+                        Spacer()
+                        Text("Home")
+                            .font(.headline)
+                            .fontWeight(.medium)
+                        Spacer()
+                    }
+                    .padding(.top, 10)
+                    
+                    Text("Pull down to enter your magic world")
+                        .font(.subheadline)
+                        .foregroundColor(.gray)
+                        .padding(.top, 5)
+                    
+                    Spacer()
+                    
+                    // 3D盒子效果区域
+                    VStack {
+                        DocumentBoxView(dreams: dreamManager.dreams)
+                    }
+                    .padding(.horizontal, 40)
+                    
+                    Spacer()
+                    
+                    // New Journal 按钮
+                    Button(action: {
+                        showingJournalView = true
+                    }) {
+                        Text(dreamManager.getDreamForToday() != nil ? "Edit Journal" : "+ New Journal")
+                            .foregroundColor(.white)
+                            .font(.system(size: 16, weight: .medium))
+                            .frame(width: 140, height: 40)
+                            .background(Color.black)
+                            .cornerRadius(20)
+                    }
+                    .padding(.bottom, 30)
+                    
+                    // 底部导航栏
+                    HStack {
+                        NavigationButton(title: "COLLECTION", isSelected: false)
+                        Spacer()
+                        NavigationButton(title: "HOME", isSelected: true)
+                        Spacer()
+                        NavigationButton(title: "COMMUNITY", isSelected: false)
+                    }
+                    .padding(.horizontal, 30)
+                    .padding(.bottom, 20)
+                }
+                .background(Color(.systemGray6))
+                
+                // 原有的签纸视图 - 只在当天有梦境时显示
+                if dreamManager.getDreamForToday() != nil {
+                    VStack {
+                        StickyNoteView(offset: noteOffset)
+                            .offset(y: noteOffset)
+                            .gesture(
+                                DragGesture()
+                                    .onChanged { value in
+                                        isDragging = true
+                                        // 只允许向下拖拽
+                                        if value.translation.height > 0 {
+                                            noteOffset = value.translation.height
+                                        }
+                                    }
+                                    .onEnded { value in
+                                        isDragging = false
+                                        
+                                        if noteOffset > noteThreshold {
+                                            // 达到阈值，进入魔法世界
+                                            showingMagicView = true
+                                            noteOffset = 0
+                                        } else {
+                                            // 未达到阈值，回弹
+                                            withAnimation(.spring()) {
+                                                noteOffset = 0
+                                            }
+                                        }
+                                    }
+                            )
+                        
+                        Spacer()
+                    }
+                }
+                
+                // 新的书签签纸视图 - 放置在右上角，部分隐藏在屏幕外
+                VStack {
+                    HStack {
+                        Spacer()
+                        BookmarkStickyNoteView(offset: bookmarkOffset)
+                            .offset(y: -140 + bookmarkOffset) // 调整初始位置，让"今日运势"完全显示
+                            .gesture(
+                                DragGesture()
+                                    .onChanged { value in
+                                        isBookmarkDragging = true
+                                        // 只允许向下拖拽，限制拖拽范围
+                                        // 确保即使拉到最大距离，书签底部仍有部分隐藏
+                                        let maxPullDistance: CGFloat = 80 // 最大下拉距离
+                                        let newOffset = max(0, min(maxPullDistance, value.translation.height))
+                                        bookmarkOffset = newOffset
+                                    }
+                                    .onEnded { value in
+                                        isBookmarkDragging = false
+                                        
+                                        if bookmarkOffset > 50 { // 降低触发阈值
+                                            // 达到阈值，进入梦境分析
+                                            showingDreamAnalysis = true
+                                            // 回到初始位置
+                                            withAnimation(.spring()) {
+                                                bookmarkOffset = 0
+                                            }
+                                        } else {
+                                            // 未达到阈值，回弹到初始位置
+                                            withAnimation(.spring()) {
+                                                bookmarkOffset = 0
+                                            }
+                                        }
+                                    }
+                            )
+                            .padding(.trailing, 10) // 减少右边距，让书签更贴近边缘
+                    }
+                    
+                    Spacer()
+                }
+            }
+        }
+        .sheet(isPresented: $showingJournalView) {
+            JournalEditView(dreamManager: dreamManager, existingDream: dreamManager.getDreamForToday())
+        }
+        .fullScreenCover(isPresented: $showingMagicView) {
+            if let todayDream = dreamManager.getDreamForToday() {
+                MagicWorldView(dreamEntry: todayDream)
+            }
+        }
+        .fullScreenCover(isPresented: $showingDreamAnalysis) {
+            if let todayDream = dreamManager.getDreamForToday() {
+                DreamAnalysisView(dreamEntry: todayDream)
+            }
+        }
+    }
+}
+
+// 签纸视图
+struct StickyNoteView: View {
+    let offset: CGFloat
+    
+    var body: some View {
+        VStack(spacing: 0) {
+            // 签纸主体
+            RoundedRectangle(cornerRadius: 0)
+                .fill(Color.yellow.opacity(0.9))
+                .frame(width: 120, height: 80)
+                .overlay(
+                    VStack {
+                        Text("✨")
+                            .font(.system(size: 20))
+                        Text("Magic")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(.black)
+                        Text("World")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(.black)
+                    }
+                )
+                .shadow(color: .black.opacity(0.2), radius: 5, x: 2, y: 2)
+            
+            // 签纸顶部的"胶带"效果
+            Rectangle()
+                .fill(Color.white.opacity(0.7))
+                .frame(width: 40, height: 8)
+                .overlay(
+                    Rectangle()
+                        .stroke(Color.gray.opacity(0.3), lineWidth: 1)
+                )
+        }
+        .scaleEffect(1 + Double(offset) / 500) // 随拖拽距离轻微放大
+        .rotationEffect(.degrees(Double(offset) / 50)) // 随拖拽轻微旋转
+    }
+}
+// 后端生成的内容块类型
+enum GeneratedContentBlock: Identifiable, Codable {
+    case text(id: UUID, content: String)
+    case image(id: UUID, imageUrl: String)
+    case audio(id: UUID, audioUrl: String)
+    case video(id: UUID, videoUrl: String)
+    
+    var id: UUID {
+        switch self {
+        case .text(let id, _): return id
+        case .image(let id, _): return id
+        case .audio(let id, _): return id
+        case .video(let id, _): return id
+        }
+    }
+}
+
+// 魔法世界视图
+struct MagicWorldView: View {
+    let dreamEntry: DreamEntry
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var contentManager = MagicContentManager()
+    
+    var body: some View {
+        NavigationView {
+            VStack {
+                // 顶部导航栏
+                HStack {
+                    Button("返回") {
+                        dismiss()
+                    }
+                    .foregroundColor(.white)
+                    
+                    Spacer()
+                    
+                    Text("Magic World")
+                        .font(.headline)
+                        .fontWeight(.medium)
+                        .foregroundColor(.white)
+                    
+                    Spacer()
+                    
+                    Button("重新生成") {
+                        contentManager.regenerateContent(from: dreamEntry)
+                    }
+                    .foregroundColor(.white)
+                    .opacity(contentManager.isLoading ? 0.5 : 1.0)
+                    .disabled(contentManager.isLoading)
+                }
+                .padding()
+                
+                // 内容区域
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        if contentManager.isLoading {
+                            LoadingView()
+                        } else {
+                            ForEach(Array(contentManager.displayedBlocks.enumerated()), id: \.element.id) { index, block in
+                                GeneratedContentBlockView(block: block, index: index) {
+                                    // 点击或时间间隔后显示下一个块
+                                    contentManager.showNextBlock()
+                                }
+                            }
+                            
+                            // 显示"点击继续"或"已完成"提示
+                            if contentManager.hasMoreBlocks {
+                                Button("点击继续") {
+                                    contentManager.showNextBlock()
+                                }
+                                .foregroundColor(.white)
+                                .padding()
+                                .background(Color.blue.opacity(0.6))
+                                .cornerRadius(10)
+                            } else if !contentManager.generatedBlocks.isEmpty {
+                                Text("✨ 生成完成 ✨")
+                                    .font(.headline)
+                                    .foregroundColor(.white)
+                                    .padding()
+                            }
+                        }
+                    }
+                    .padding()
+                }
+            }
+            .background(
+                LinearGradient(
+                    gradient: Gradient(colors: [Color.purple.opacity(0.8), Color.blue.opacity(0.8)]),
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+        }
+        .onAppear {
+            contentManager.generateContent(from: dreamEntry)
+        }
+    }
+}
+
+// 魔法内容管理器
+class MagicContentManager: ObservableObject {
+    @Published var generatedBlocks: [GeneratedContentBlock] = []
+    @Published var displayedBlocks: [GeneratedContentBlock] = []
+    @Published var isLoading = false
+    
+    var hasMoreBlocks: Bool {
+        displayedBlocks.count < generatedBlocks.count
+    }
+    
+    func generateContent(from dreamEntry: DreamEntry) {
+        isLoading = true
+        
+        // 模拟向后端发送梦境数据并接收生成的内容
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            // 模拟后端返回的内容块
+            self.generatedBlocks = [
+                .text(id: UUID(), content: "基于您的梦境，我为您生成了一个奇幻的故事..."),
+                .text(id: UUID(), content: "在梦境的深处，隐藏着一个神秘的世界..."),
+                .image(id: UUID(), imageUrl: "https://example.com/dream-image.jpg"),
+                .text(id: UUID(), content: "这个世界充满了奇迹和魔法..."),
+                .audio(id: UUID(), audioUrl: "https://example.com/dream-audio.mp3")
+            ]
+            
+            self.isLoading = false
+            
+            // 开始显示第一个块
+            self.showNextBlock()
+        }
+    }
+    
+    func regenerateContent(from dreamEntry: DreamEntry) {
+        displayedBlocks.removeAll()
+        generateContent(from: dreamEntry)
+    }
+    
+    func showNextBlock() {
+        guard hasMoreBlocks else { return }
+        
+        let nextIndex = displayedBlocks.count
+        let nextBlock = generatedBlocks[nextIndex]
+        
+        withAnimation(.easeInOut(duration: 0.5)) {
+            displayedBlocks.append(nextBlock)
+        }
+        
+        // 自动显示下一个块（可选）
+        if hasMoreBlocks {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                // 这里可以根据需要自动显示下一个块
+                // self.showNextBlock()
+            }
+        }
+    }
+}
+
+// 生成内容块视图
+struct GeneratedContentBlockView: View {
+    let block: GeneratedContentBlock
+    let index: Int
+    let onTap: () -> Void
+    
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            switch block {
+            case .text(_, let content):
+                Text(content)
+                    .font(.system(size: 16))
+                    .foregroundColor(.white)
+                    .padding()
+                    .background(Color.white.opacity(0.1))
+                    .cornerRadius(10)
+                    .onTapGesture {
+                        onTap()
+                    }
+                
+            case .image(_, let imageUrl):
+                AsyncImage(url: URL(string: imageUrl)) { image in
+                    image
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                } placeholder: {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.2))
+                        .frame(height: 200)
+                        .overlay(
+                            Text("🖼️ 图片生成中...")
+                                .foregroundColor(.white)
+                        )
+                }
+                .frame(maxHeight: 300)
+                .cornerRadius(10)
+                .onTapGesture {
+                    onTap()
+                }
+                
+            case .audio(_, _):
+                HStack {
+                    Image(systemName: "play.circle.fill")
+                        .font(.system(size: 24))
+                        .foregroundColor(.white)
+                    
+                    Text("🎵 音频内容")
+                        .foregroundColor(.white)
+                    
+                    Spacer()
+                }
+                .padding()
+                .background(Color.white.opacity(0.1))
+                .cornerRadius(10)
+                .onTapGesture {
+                    onTap()
+                }
+                
+            case .video(_, _):
+                HStack {
+                    Image(systemName: "play.rectangle.fill")
+                        .font(.system(size: 24))
+                        .foregroundColor(.white)
+                    
+                    Text("🎬 视频内容")
+                        .foregroundColor(.white)
+                    
+                    Spacer()
+                }
+                .padding()
+                .background(Color.white.opacity(0.1))
+                .cornerRadius(10)
+                .onTapGesture {
+                    onTap()
+                }
+            }
+        }
+        .transition(.opacity.combined(with: .move(edge: .bottom)))
+    }
+}
+
+// 加载视图
+struct LoadingView: View {
+    @State private var isAnimating = false
+    
+    var body: some View {
+        VStack(spacing: 20) {
+            Circle()
+                .stroke(Color.white.opacity(0.3), lineWidth: 4)
+                .frame(width: 50, height: 50)
+                .overlay(
+                    Circle()
+                        .trim(from: 0, to: 0.7)
+                        .stroke(Color.white, lineWidth: 4)
+                        .rotationEffect(.degrees(isAnimating ? 360 : 0))
+                        .animation(.linear(duration: 1).repeatForever(autoreverses: false), value: isAnimating)
+                )
+            
+            Text("正在生成魔法内容...")
+                .font(.headline)
+                .foregroundColor(.white)
+        }
+        .onAppear {
+            isAnimating = true
+        }
+    }
+}
+
+// 梦境分析主视图
+struct DreamAnalysisView: View {
+    let dreamEntry: DreamEntry
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var analysisManager = DreamAnalysisManager()
+    @State private var currentPhase: AnalysisPhase = .keywords
+    @State private var showKeywords = false
+    
+    enum AnalysisPhase {
+        case keywords
+        case questions
+        case result
+    }
+    
+    var body: some View {
+        NavigationView {
+            VStack {
+                // 顶部导航栏
+                HStack {
+                    Button("返回") {
+                        dismiss()
+                    }
+                    .foregroundColor(.white)
+                    
+                    Spacer()
+                    
+                    Text("梦境分析")
+                        .font(.headline)
+                        .fontWeight(.medium)
+                        .foregroundColor(.white)
+                    
+                    Spacer()
+                    
+                    // 占位符保持对称
+                    Text("")
+                        .frame(width: 40)
+                }
+                .padding()
+                
+                // 内容区域
+                Group {
+                    switch currentPhase {
+                    case .keywords:
+                        KeywordsView(
+                            keywords: analysisManager.keywords,
+                            showKeywords: $showKeywords,
+                            isLoading: analysisManager.isLoading
+                        ) {
+                            // 点击屏幕后进入问答环节
+                            currentPhase = .questions
+                        }
+                    case .questions:
+                        QuestionsView(
+                            questions: analysisManager.questions,
+                            currentIndex: analysisManager.currentQuestionIndex,
+                            isLoading: analysisManager.isLoading
+                        ) { answer in
+                            analysisManager.answerQuestion(answer)
+                            
+                            // 检查是否所有问题都回答完了
+                            if analysisManager.currentQuestionIndex >= analysisManager.questions.count {
+                                currentPhase = .result
+                            }
+                        }
+                    case .result:
+                        ResultView(
+                            result: analysisManager.analysisResult,
+                            isLoading: analysisManager.isLoading
+                        )
+                    }
+                }
+            }
+            .background(
+                LinearGradient(
+                    gradient: Gradient(colors: [Color.purple.opacity(0.8), Color.blue.opacity(0.8)]),
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+        }
+        .onAppear {
+            analysisManager.startAnalysis(dreamEntry: dreamEntry)
+            // 延迟显示关键词动画
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                showKeywords = true
+            }
+        }
+    }
+}
+
+// 关键词展示视图
+struct KeywordsView: View {
+    let keywords: [DreamKeyword]
+    @Binding var showKeywords: Bool
+    let isLoading: Bool
+    let onTap: () -> Void
+    
+    var body: some View {
+        VStack {
+            Spacer()
+            
+            if isLoading {
+                VStack(spacing: 20) {
+                    ProgressView()
+                        .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                        .scaleEffect(1.5)
+                    
+                    Text("正在分析您的梦境...")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundColor(.white)
+                }
+            } else {
+                VStack(spacing: 60) {
+                    Text("从您的梦境中提取的关键词")
+                        .font(.system(size: 20, weight: .medium))
+                        .foregroundColor(.white)
+                        .opacity(showKeywords ? 1 : 0)
+                        .animation(.easeInOut(duration: 0.8), value: showKeywords)
+                    
+                    // 星宿布局
+                    ConstellationView(keywords: keywords, showKeywords: $showKeywords)
+                    
+                    if showKeywords {
+                        Text("轻触屏幕继续")
+                            .font(.system(size: 16))
+                            .foregroundColor(.white.opacity(0.7))
+                            .padding(.top, 20)
+                            .opacity(showKeywords ? 1 : 0)
+                            .animation(.easeInOut(duration: 0.8).delay(2.0), value: showKeywords)
+                    }
+                }
+            }
+            
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if showKeywords && !isLoading {
+                onTap()
+            }
+        }
+    }
+}
+
+// 星宿布局视图
+struct ConstellationView: View {
+    let keywords: [DreamKeyword]
+    @Binding var showKeywords: Bool
+    
+    var body: some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            let height = geometry.size.height
+            
+            ZStack {
+                // 连接线条
+                if showKeywords && keywords.count >= 3 {
+                    ConstellationLines(width: width, height: height)
+                        .stroke(Color.white.opacity(0.3), lineWidth: 1)
+                        .opacity(showKeywords ? 1 : 0)
+                        .animation(.easeInOut(duration: 1.0).delay(1.2), value: showKeywords)
+                }
+                
+                // 装饰性几何图案
+                if showKeywords {
+                    DecorationShapes(width: width, height: height)
+                        .opacity(showKeywords ? 0.4 : 0)
+                        .animation(.easeInOut(duration: 1.0).delay(1.5), value: showKeywords)
+                }
+                
+                // 关键词位置
+                if keywords.count >= 3 {
+                    // 第一个词 - 左上
+                    KeywordStar(keyword: keywords[0], index: 0, showKeywords: $showKeywords)
+                        .position(x: width * 0.25, y: height * 0.3)
+                    
+                    // 第二个词 - 右上
+                    KeywordStar(keyword: keywords[1], index: 1, showKeywords: $showKeywords)
+                        .position(x: width * 0.75, y: height * 0.2)
+                    
+                    // 第三个词 - 中下
+                    KeywordStar(keyword: keywords[2], index: 2, showKeywords: $showKeywords)
+                        .position(x: width * 0.5, y: height * 0.7)
+                }
+            }
+        }
+        .frame(height: 300)
+    }
+}
+
+// 单个关键词星星
+struct KeywordStar: View {
+    let keyword: DreamKeyword
+    let index: Int
+    @Binding var showKeywords: Bool
+    
+    var body: some View {
+        VStack(spacing: 8) {
+            // 星星图案
+            StarShape()
+                .fill(keyword.color)
+                .frame(width: 12, height: 12)
+                .scaleEffect(showKeywords ? 1 : 0)
+                .animation(.spring(response: 0.6, dampingFraction: 0.8).delay(Double(index) * 0.3 + 0.8), value: showKeywords)
+            
+            // 关键词文字
+            Text(keyword.text)
+                .font(.system(size: 24, weight: .bold))
+                .foregroundColor(.white)
+                .scaleEffect(showKeywords ? 1 : 0.3)
+                .opacity(showKeywords ? 1 : 0)
+                .animation(.spring(response: 0.8, dampingFraction: 0.6).delay(Double(index) * 0.3), value: showKeywords)
+        }
+    }
+}
+
+// 星星形状
+struct StarShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        let outerRadius = min(rect.width, rect.height) / 2
+        let innerRadius = outerRadius * 0.4
+        
+        for i in 0..<10 {
+            let angle = Double(i) * .pi / 5 - .pi / 2
+            let radius = i.isMultiple(of: 2) ? outerRadius : innerRadius
+            let x = center.x + cos(angle) * radius
+            let y = center.y + sin(angle) * radius
+            
+            if i == 0 {
+                path.move(to: CGPoint(x: x, y: y))
+            } else {
+                path.addLine(to: CGPoint(x: x, y: y))
+            }
+        }
+        path.closeSubpath()
+        return path
+    }
+}
+
+// 连接线条
+struct ConstellationLines: Shape {
+    let width: CGFloat
+    let height: CGFloat
+    
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        
+        // 计算三个点的位置
+        let point1 = CGPoint(x: width * 0.25, y: height * 0.3)
+        let point2 = CGPoint(x: width * 0.75, y: height * 0.2)
+        let point3 = CGPoint(x: width * 0.5, y: height * 0.7)
+        
+        // 连接三个点形成三角形
+        path.move(to: point1)
+        path.addLine(to: point2)
+        path.addLine(to: point3)
+        path.addLine(to: point1)
+        
+        return path
+    }
+}
+
+// 装饰性几何图案
+struct DecorationShapes: View {
+    let width: CGFloat
+    let height: CGFloat
+    
+    var body: some View {
+        ZStack {
+            // 小圆点装饰
+            Circle()
+                .fill(Color.white.opacity(0.3))
+                .frame(width: 3, height: 3)
+                .position(x: width * 0.15, y: height * 0.15)
+            
+            Circle()
+                .fill(Color.white.opacity(0.2))
+                .frame(width: 2, height: 2)
+                .position(x: width * 0.85, y: height * 0.35)
+            
+            Circle()
+                .fill(Color.white.opacity(0.25))
+                .frame(width: 4, height: 4)
+                .position(x: width * 0.3, y: height * 0.8)
+            
+            Circle()
+                .fill(Color.white.opacity(0.2))
+                .frame(width: 2, height: 2)
+                .position(x: width * 0.8, y: height * 0.75)
+            
+            // 小星星装饰
+            SmallStarShape()
+                .fill(Color.white.opacity(0.3))
+                .frame(width: 8, height: 8)
+                .position(x: width * 0.1, y: height * 0.5)
+            
+            SmallStarShape()
+                .fill(Color.white.opacity(0.2))
+                .frame(width: 6, height: 6)
+                .position(x: width * 0.9, y: height * 0.6)
+        }
+    }
+}
+
+// 小星星形状
+struct SmallStarShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        let outerRadius = min(rect.width, rect.height) / 2
+        let innerRadius = outerRadius * 0.5
+        
+        for i in 0..<8 {
+            let angle = Double(i) * .pi / 4 - .pi / 2
+            let radius = i.isMultiple(of: 2) ? outerRadius : innerRadius
+            let x = center.x + cos(angle) * radius
+            let y = center.y + sin(angle) * radius
+            
+            if i == 0 {
+                path.move(to: CGPoint(x: x, y: y))
+            } else {
+                path.addLine(to: CGPoint(x: x, y: y))
+            }
+        }
+        path.closeSubpath()
+        return path
+    }
+}
+
+// 问答视图
+struct QuestionsView: View {
+    let questions: [DreamQuestion]
+    let currentIndex: Int
+    let isLoading: Bool
+    let onAnswer: (String) -> Void
+    
+    var body: some View {
+        VStack {
+            Spacer()
+            
+            if isLoading {
+                VStack(spacing: 20) {
+                    ProgressView()
+                        .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                        .scaleEffect(1.5)
+                    
+                    Text("正在生成分析结果...")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundColor(.white)
+                }
+            } else if currentIndex < questions.count {
+                let currentQuestion = questions[currentIndex]
+                
+                VStack(spacing: 30) {
+                    // 进度指示器
+                    HStack {
+                        ForEach(0..<questions.count, id: \.self) { index in
+                            Circle()
+                                .fill(index <= currentIndex ? Color.white : Color.white.opacity(0.3))
+                                .frame(width: 10, height: 10)
+                        }
+                    }
+                    .padding(.bottom, 20)
+                    
+                    // 问题
+                    Text(currentQuestion.question)
+                        .font(.system(size: 22, weight: .medium))
+                        .foregroundColor(.white)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 30)
+                    
+                    // 选项
+                    VStack(spacing: 15) {
+                        ForEach(currentQuestion.options, id: \.self) { option in
+                            Button(action: {
+                                onAnswer(option)
+                            }) {
+                                Text(option)
+                                    .font(.system(size: 18, weight: .medium))
+                                    .foregroundColor(.white)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 15)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 15)
+                                            .stroke(Color.white.opacity(0.5), lineWidth: 1)
+                                            .background(
+                                                RoundedRectangle(cornerRadius: 15)
+                                                    .fill(Color.white.opacity(0.1))
+                                            )
+                                    )
+                            }
+                            .padding(.horizontal, 30)
+                        }
+                    }
+                }
+            }
+            
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+// 结果展示视图
+struct ResultView: View {
+    let result: DreamAnalysisResult?
+    let isLoading: Bool
+    
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 25) {
+                if isLoading {
+                    VStack(spacing: 20) {
+                        ProgressView()
+                            .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                            .scaleEffect(1.5)
+                        
+                        Text("正在生成分析结果...")
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundColor(.white)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let result = result {
+                    VStack(alignment: .leading, spacing: 25) {
+                        // 标题
+                        Text(result.title)
+                            .font(.system(size: 24, weight: .bold))
+                            .foregroundColor(.white)
+                            .multilineTextAlignment(.leading)
+                        
+                        // 描述
+                        Text(result.description)
+                            .font(.system(size: 16))
+                            .foregroundColor(.white.opacity(0.9))
+                            .lineSpacing(4)
+                        
+                        // 洞察
+                        VStack(alignment: .leading, spacing: 15) {
+                            Text("🔮 深层洞察")
+                                .font(.system(size: 20, weight: .semibold))
+                                .foregroundColor(.white)
+                            
+                            ForEach(result.insights, id: \.self) { insight in
+                                HStack(alignment: .top, spacing: 10) {
+                                    Text("•")
+                                        .foregroundColor(.white.opacity(0.7))
+                                    Text(insight)
+                                        .font(.system(size: 16))
+                                        .foregroundColor(.white.opacity(0.9))
+                                        .lineSpacing(3)
+                                }
+                            }
+                        }
+                        .padding(.top, 10)
+                        
+                        // 建议
+                        VStack(alignment: .leading, spacing: 15) {
+                            Text("💡 行动建议")
+                                .font(.system(size: 20, weight: .semibold))
+                                .foregroundColor(.white)
+                            
+                            ForEach(result.recommendations, id: \.self) { recommendation in
+                                HStack(alignment: .top, spacing: 10) {
+                                    Text("•")
+                                        .foregroundColor(.white.opacity(0.7))
+                                    Text(recommendation)
+                                        .font(.system(size: 16))
+                                        .foregroundColor(.white.opacity(0.9))
+                                        .lineSpacing(3)
+                                }
+                            }
+                        }
+                        .padding(.top, 10)
+                        
+                        // 底部装饰
+                        HStack {
+                            Spacer()
+                            Text("✨ 愿您的梦境指引人生之路 ✨")
+                                .font(.system(size: 14))
+                                .italic()
+                                .foregroundColor(.white.opacity(0.6))
+                            Spacer()
+                        }
+                        .padding(.top, 30)
+                    }
+                }
+            }
+            .padding(30)
+        }
+    }
+}
+
+
+
+// 3D盒子视图
+struct DocumentBoxView: View {
+    let dreams: [DreamEntry]
+    
+    var body: some View {
+        ZStack {
+            // 梯形顶部（最后面）
+            TrapezoidShape()
+                .fill(Color.black.opacity(0.6))
+                .frame(height: 30)
+                .offset(y: -60)
+            
+
+            
+            // 梦境卡片 - 在盒子前面板之前渲染
+            if !dreams.isEmpty {
+                VStack(spacing: -80) {
+                    ForEach(Array(dreams.prefix(3).enumerated()), id: \.element.id) { index, dream in
+                        DreamCardView(dream: dream, isTop: index == 0)
+                            .offset(y: CGFloat(index * 10))
+                            .opacity(index == 0 ? 1.0 : 0.6)
+                    }
+                }
+                .padding(.top, -50)
+            } else {
+                Text("No dreams yet...")
+                    .foregroundColor(.white.opacity(0.7))
+                    .font(.system(size: 16))
+            }
+            
+            // 方形前面（最前面）- 完全不透明，遮挡卡片的下半部分
+            BoxFrontShape()
+                .fill(Color.black)
+                .frame(height: 120) // 降低前面的高度
+                .offset(y: 15) // 调整位置，让它与梯形相接
+            
+        }
+        .frame(height: 240)
+    }
+}
+
+
+
+// 盒子前面形状（上面平整，下面圆角）
+struct BoxFrontShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let width = rect.width
+        let height = rect.height
+        
+        // 从左下角开始（圆角）
+        path.move(to: CGPoint(x: 10, y: height))
+        
+        // 左下圆角
+        path.addQuadCurve(to: CGPoint(x: 0, y: height - 10), 
+                         control: CGPoint(x: 0, y: height))
+        
+        // 左边直线到上方
+        path.addLine(to: CGPoint(x: 0, y: 0))
+        
+        // 上边平整
+        path.addLine(to: CGPoint(x: width, y: 0))
+        
+        // 右边直线到下方
+        path.addLine(to: CGPoint(x: width, y: height - 10))
+        
+        // 右下圆角
+        path.addQuadCurve(to: CGPoint(x: width - 10, y: height), 
+                         control: CGPoint(x: width, y: height))
+        
+        // 底边
+        path.addLine(to: CGPoint(x: 10, y: height))
+        
+        return path
+    }
+}
+
+// 梯形形状（盒子顶部）
+struct TrapezoidShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let width = rect.width
+        let height = rect.height
+        let inset: CGFloat = 40
+        
+        // 梯形四个点
+        path.move(to: CGPoint(x: inset, y: 0))           // 左上
+        path.addLine(to: CGPoint(x: width - inset, y: 0)) // 右上
+        path.addLine(to: CGPoint(x: width, y: height))    // 右下
+        path.addLine(to: CGPoint(x: 0, y: height))        // 左下
+        path.closeSubpath()
+        
+        return path
+    }
+}
+
+// 文档卡片组视图
+struct DocumentCardsView: View {
+    let dreams: [DreamEntry]
+    
+    var body: some View {
+        ZStack {
+            // 最多显示3张卡片
+            ForEach(Array(dreams.prefix(3).enumerated().reversed()), id: \.element.id) { index, dream in
+                DocumentCardView(dream: dream, isTop: index == 0)
+                    .offset(y: CGFloat(index * -20) - 20) // 后面的卡片位置更高，整体向上移动
+                    .opacity(index == 0 ? 1.0 : 0.8 - Double(index) * 0.1)
+                    .scaleEffect(1.0 - Double(index) * 0.03) // 后面的卡片稍微小一点
+                    .zIndex(Double(3 - index)) // 控制层级
+            }
+        }
+        .clipped() // 裁剪超出盒子的部分
+    }
+}
+
+// 梦境卡片视图
+struct DreamCardView: View {
+    let dream: DreamEntry
+    let isTop: Bool
+    
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text(dream.dateString)
+                    .font(.caption)
+                    .foregroundColor(.white.opacity(0.8))
+                Spacer()
+            }
+            
+            if isTop, let firstText = dream.firstTextContent, !firstText.isEmpty {
+                Text(firstText)
+                    .font(.system(size: 14))
+                    .foregroundColor(.black)
+            }
+            
+            Spacer()
+        }
+        .padding()
+        .frame(width: 250, height: 180) // 调整大小以适应文件夹
+        .background(Color.white)
+        .cornerRadius(10)
+        .shadow(radius: 5)
+    }
+}
+
+// 底部导航按钮
+struct NavigationButton: View {
+    let title: String
+    let isSelected: Bool
+    
+    var body: some View {
+        Text(title)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundColor(isSelected ? .black : .gray)
+    }
+}
+
+#Preview {
+    ContentView()
+}
