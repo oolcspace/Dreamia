@@ -1,4 +1,120 @@
 import SwiftUI
+import Foundation
+
+// 网络服务类
+class NetworkService: ObservableObject {
+    static let shared = NetworkService()
+    private let baseURL = "http://localhost:8200" // 根据你的后端地址调整
+    private var accessToken: String?
+    
+    private init() {}
+    
+    func setAccessToken(_ token: String) {
+        self.accessToken = token
+    }
+    
+    // 分析梦境，获取关键词
+    func analyzeDreams(dreams: [String]) async throws -> [String] {
+        guard let token = accessToken else {
+            throw NetworkError.noToken
+        }
+        
+        let url = URL(string: "\(baseURL)/api/ai/analyze-dreams")!
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        
+        let requestBody = DreamAnalysisRequest(dreams: dreams)
+        request.httpBody = try JSONEncoder().encode(requestBody)
+        
+        let (data, response) = try await URLSession.shared.data(for: request)
+        
+        guard let httpResponse = response as? HTTPURLResponse,
+              httpResponse.statusCode == 200 else {
+            throw NetworkError.serverError
+        }
+        
+        let analysisResponse = try JSONDecoder().decode(DreamAnalysisResponse.self, from: data)
+        return analysisResponse.keywords
+    }
+    
+    // 运势分析
+    func analyzeFortuneWithDreams(oracleText: String, dreams: [String], keywords: [String]) async throws -> String {
+        guard let token = accessToken else {
+            throw NetworkError.noToken
+        }
+        
+        let url = URL(string: "\(baseURL)/api/ai/fortune-analysis")!
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        
+        let requestBody = FortuneAnalysisRequest(
+            oracle_text: oracleText,
+            dreams: dreams,
+            dream_keywords: keywords
+        )
+        request.httpBody = try JSONEncoder().encode(requestBody)
+        
+        let (data, response) = try await URLSession.shared.data(for: request)
+        
+        guard let httpResponse = response as? HTTPURLResponse,
+              httpResponse.statusCode == 200 else {
+            throw NetworkError.serverError
+        }
+        
+        let fortuneResponse = try JSONDecoder().decode(FortuneAnalysisResponse.self, from: data)
+        return fortuneResponse.fortune_analysis
+    }
+}
+
+// 网络错误枚举
+enum NetworkError: Error, LocalizedError {
+    case noToken
+    case serverError
+    case decodingError
+    case networkError
+    
+    var errorDescription: String? {
+        switch self {
+        case .noToken:
+            return "未找到访问令牌"
+        case .serverError:
+            return "服务器错误"
+        case .decodingError:
+            return "数据解析错误"
+        case .networkError:
+            return "网络连接错误"
+        }
+    }
+}
+
+// 请求和响应模型
+struct DreamAnalysisRequest: Codable {
+    let dreams: [String]
+}
+
+struct DreamAnalysisResponse: Codable {
+    let dreams: [String]
+    let keywords: [String]
+    let analysis_time: String
+}
+
+struct FortuneAnalysisRequest: Codable {
+    let oracle_text: String
+    let dreams: [String]
+    let dream_keywords: [String]
+}
+
+struct FortuneAnalysisResponse: Codable {
+    let oracle_text: String
+    let dreams: [String]
+    let dream_keywords: [String]
+    let fortune_analysis: String
+    let analysis_time: String
+}
 
 // 新增：观音签数据结构
 struct GuanyinSign: Identifiable, Codable {
@@ -53,6 +169,15 @@ class FortuneManager: ObservableObject {
     init() {
         loadHistory()
         checkDailyReset()
+        
+        // 设置访问令牌（这里需要从用户登录状态获取，暂时使用示例令牌）
+        // TODO: 从实际的用户认证系统获取令牌
+        NetworkService.shared.setAccessToken("your-access-token-here")
+    }
+    
+    // 设置访问令牌的方法
+    func setAccessToken(_ token: String) {
+        NetworkService.shared.setAccessToken(token)
     }
     
     var canDrawToday: Bool {
@@ -84,56 +209,126 @@ class FortuneManager: ObservableObject {
     }
     
     private func generateKeywordsAndAnalysis(dreams: [DreamEntry]) {
-        // 模拟后端调用生成关键词
         isGeneratingKeywords = true
         
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
-            self.isGeneratingKeywords = false
-            
-            // 模拟生成的关键词
-            let keywords = ["飞翔", "光明", "转机", "希望", "挑战"]
-            
-            if var result = self.currentResult {
-                result = FortuneResult(
-                    id: result.id,
-                    date: result.date,
-                    sign: result.sign,
-                    dreamKeywords: keywords,
-                    fortuneAnalysis: result.fortuneAnalysis,
-                    isCompleted: result.isCompleted
-                )
-                self.currentResult = result
+        Task {
+            do {
+                // 将DreamEntry转换为字符串数组
+                var dreamTexts = dreams.map { $0.firstTextContent   }
+                var dreamText=[
+                    "我梦见了一只白色的猫在花园里玩耍，阳光很温暖"
+                ]
+                // 调用后端API获取关键词
+                let keywords = try await NetworkService.shared.analyzeDreams(dreams: dreamText)
+                
+                await MainActor.run {
+                    self.isGeneratingKeywords = false
+                    
+                    if var result = self.currentResult {
+                        result = FortuneResult(
+                            id: result.id,
+                            date: result.date,
+                            sign: result.sign,
+                            dreamKeywords: keywords,
+                            fortuneAnalysis: result.fortuneAnalysis,
+                            isCompleted: result.isCompleted
+                        )
+                        self.currentResult = result
+                    }
+                    
+                    // 开始生成分析
+                    self.generateAnalysis(dreams: dreams, keywords: keywords)
+                }
+                
+            } catch {
+                await MainActor.run {
+                    self.isGeneratingKeywords = false
+                    print("生成关键词失败: \(error.localizedDescription)")
+                    
+                    // 如果API调用失败，使用备用关键词
+                    let fallbackKeywords = ["梦境", "思考", "内心", "感悟", "未来"]
+                    
+                    if var result = self.currentResult {
+                        result = FortuneResult(
+                            id: result.id,
+                            date: result.date,
+                            sign: result.sign,
+                            dreamKeywords: fallbackKeywords,
+                            fortuneAnalysis: result.fortuneAnalysis,
+                            isCompleted: result.isCompleted
+                        )
+                        self.currentResult = result
+                    }
+                    
+                    // 继续生成分析
+                    self.generateAnalysis(dreams: dreams, keywords: fallbackKeywords)
+                }
             }
-            
-            // 开始生成分析
-            self.generateAnalysis()
         }
     }
     
-    private func generateAnalysis() {
+    private func generateAnalysis(dreams: [DreamEntry], keywords: [String]) {
         isGeneratingAnalysis = true
         
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
-            self.isGeneratingAnalysis = false
-            
-            // 模拟生成的分析
-            let analysis = """
-            根据您最近的梦境和所抽到的签，您正处于一个重要的转折点。梦境中的飞翔象征着您内心对自由和突破的渴望，而这支签也暗示着即将到来的机遇。
-            
-            建议您在接下来的日子里保持开放的心态，勇敢面对挑战，相信自己的直觉。光明就在前方，只要坚持不懈，必将迎来美好的转机。
-            """
-            
-            if var result = self.currentResult {
-                result = FortuneResult(
-                    id: result.id,
-                    date: result.date,
-                    sign: result.sign,
-                    dreamKeywords: result.dreamKeywords,
-                    fortuneAnalysis: analysis,
-                    isCompleted: true
+        Task {
+            do {
+                guard let currentResult = currentResult else { return }
+                
+                // 将DreamEntry转换为字符串数组
+                let dreamTexts = dreams.map { $0.firstTextContent ?? "" }
+                
+                // 构建签文内容
+                let oracleText = "\(currentResult.sign.title)\n\(currentResult.sign.content)\n\(currentResult.sign.meaning)"
+                
+                // 调用后端API获取运势分析
+                let analysis = try await NetworkService.shared.analyzeFortuneWithDreams(
+                    oracleText: oracleText,
+                    dreams: dreamTexts,
+                    keywords: keywords
                 )
-                self.currentResult = result
-                self.saveToHistory(result)
+                
+                await MainActor.run {
+                    self.isGeneratingAnalysis = false
+                    
+                    if var result = self.currentResult {
+                        result = FortuneResult(
+                            id: result.id,
+                            date: result.date,
+                            sign: result.sign,
+                            dreamKeywords: result.dreamKeywords,
+                            fortuneAnalysis: analysis,
+                            isCompleted: true
+                        )
+                        self.currentResult = result
+                        self.saveToHistory(result)
+                    }
+                }
+                
+            } catch {
+                await MainActor.run {
+                    self.isGeneratingAnalysis = false
+                    print("生成分析失败: \(error.localizedDescription)")
+                    
+                    // 如果API调用失败，使用备用分析
+                    let fallbackAnalysis = """
+                    根据您最近的梦境和所抽到的签，这是一个充满可能性的时刻。梦境反映了您内心的思考和感悟，而签文为您指明了方向。
+                    
+                    建议您保持积极的心态，相信自己的直觉，在生活中寻找新的机遇和突破。每一个梦境都是内心的声音，值得您仔细聆听和思考。
+                    """
+                    
+                    if var result = self.currentResult {
+                        result = FortuneResult(
+                            id: result.id,
+                            date: result.date,
+                            sign: result.sign,
+                            dreamKeywords: result.dreamKeywords,
+                            fortuneAnalysis: fallbackAnalysis,
+                            isCompleted: true
+                        )
+                        self.currentResult = result
+                        self.saveToHistory(result)
+                    }
+                }
             }
         }
     }

@@ -469,7 +469,7 @@ struct ContentView: View {
                     self.animatingCardOpacity = 0.8 // 稍微透明，模拟远距离效果
                     self.animatingCardRotation = -90.0 // 初始旋转-90度，更夸张的角度
 
-                    withAnimation(.spring(response: 1.2, dampingFraction: 0.6)) { // 稍微延长动画时间
+                    withAnimation(.spring(response: 1.2, dampingFraction: 0.9)) { // 稍微延长动画时间
                         // 目标位置：第一张卡片的位置
                         self.animatingCardOffset = CGSize(width: 0, height: -30) // 对应第一张卡片的偏移
                         self.animatingCardScale = 1.0 // 最终尺寸恢复正常
@@ -491,47 +491,47 @@ struct ContentView: View {
                 }
             )
         }
-            JournalEditView(
-                dreamManager: dreamManager,
-                existingDream: nil,
-                onStartAnimation: {
-                    // 开始保存动画
-                    isAddingDream = true
-                },
-                onSaveComplete: { savedDream in // 接收保存的梦境
-                    // 保存完成后停止 JournalEditView 中的动画
-                    isAddingDream = false
-
-                    // 开始飞卡动画
-                    self.animatingDreamEntry = savedDream
-                    self.showAnimatingCard = true
-
-                    // 初始位置设定在屏幕右侧之外，并保持较小尺寸和不透明度
-                    self.animatingCardOffset = CGSize(width: UIScreen.main.bounds.width / 2 + 200, height: 0) // 从屏幕右侧外200点开始，垂直居中
-                    self.animatingCardScale = 0.3 // 最开始比较小
-                    self.animatingCardOpacity = 1.0 // 保持不透明
-                    self.animatingCardRotation = -60.0 // 初始旋转-60度
-
-                    withAnimation(.spring(response: 1.0, dampingFraction: 0.7)) { // 调整动画参数以适应新的运动轨迹
-                        // 目标位置：第一张卡片的位置，稍微向上偏移以与第一张卡片重叠
-                        self.animatingCardOffset = CGSize(width: 0, height: -30) // 对应第一张卡片的偏移
-                        self.animatingCardScale = 1.0 // 最终尺寸恢复正常
-                        self.animatingCardRotation = 0.0 // 旋转到0度，变为正向
-                    }
-
-                    // 动画完成后的处理
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { // 动画时长1.0s
-                        // 隐藏飞卡动画
-                        self.showAnimatingCard = false
-                        self.animatingDreamEntry = nil
-                        // 重置动画状态
-                        self.animatingCardOffset = .zero
-                        self.animatingCardScale = 1.0
-                        self.animatingCardOpacity = 1.0
-                        self.animatingCardRotation = 0.0
-                    }
-                }
-            )
+//            JournalEditView(
+//                dreamManager: dreamManager,
+//                existingDream: nil,
+//                onStartAnimation: {
+//                    // 开始保存动画
+//                    isAddingDream = true
+//                },
+//                onSaveComplete: { savedDream in // 接收保存的梦境
+//                    // 保存完成后停止 JournalEditView 中的动画
+//                    isAddingDream = false
+//
+//                    // 开始飞卡动画
+//                    self.animatingDreamEntry = savedDream
+//                    self.showAnimatingCard = true
+//
+//                    // 初始位置设定在屏幕右侧之外，并保持较小尺寸和不透明度
+//                    self.animatingCardOffset = CGSize(width: UIScreen.main.bounds.width / 2 + 200, height: 0) // 从屏幕右侧外200点开始，垂直居中
+//                    self.animatingCardScale = 0.3 // 最开始比较小
+//                    self.animatingCardOpacity = 1.0 // 保持不透明
+//                    self.animatingCardRotation = -60.0 // 初始旋转-60度
+//
+//                    withAnimation(.spring(response: 1.0, dampingFraction: 1.0)) { // 调整动画参数以适应新的运动轨迹
+//                        // 目标位置：第一张卡片的位置，稍微向上偏移以与第一张卡片重叠
+//                        self.animatingCardOffset = CGSize(width: 0, height: -30) // 对应第一张卡片的偏移
+//                        self.animatingCardScale = 1.0 // 最终尺寸恢复正常
+//                        self.animatingCardRotation = 0.0 // 旋转到0度，变为正向
+//                    }
+//
+//                    // 动画完成后的处理
+//                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { // 动画时长1.0s
+//                        // 隐藏飞卡动画
+//                        self.showAnimatingCard = false
+//                        self.animatingDreamEntry = nil
+//                        // 重置动画状态
+//                        self.animatingCardOffset = .zero
+//                        self.animatingCardScale = 1.0
+//                        self.animatingCardOpacity = 1.0
+//                        self.animatingCardRotation = 0.0
+//                    }
+//                }
+//            )
         }
         .sheet(isPresented: $showingMagicView) {
             if let latestDream = dreamManager.getLatestDream() {
@@ -1694,6 +1694,25 @@ struct TellFortuneView: View {
     @State private var currentPage = 1
     @State private var dragOffset: CGSize = .zero
     @State private var selected = false
+    var myTapView: some View {
+        Group {
+            switch currentPage {
+            case 1:
+                Bucket_note(isSignSelected: $selected)
+//                EmptyView()
+            case 2:
+                FortuneSignPageView(fortuneManager: fortuneManager, dreams: dreams).offset(y:200)
+            case 3:
+                FortuneKeywordsPageView(fortuneManager: fortuneManager)
+            case 4:
+                FortuneAnalysisPageView(fortuneManager: fortuneManager, dreams: dreams)
+            case 5:
+                FortuneNoteBox()
+            default:
+                EmptyView()
+            }
+        }
+    }
     var body: some View {
         ZStack {
             // 星空背景
@@ -1706,7 +1725,7 @@ struct TellFortuneView: View {
                         // 可以添加今日运势的功能
                     }
                     .foregroundColor(.white)
-                    .opacity(currentPage == 0 ? 1.0 : 0.5)
+                    
                     
                     Spacer()
                     
@@ -1714,33 +1733,18 @@ struct TellFortuneView: View {
                         // 可以添加历史记录的功能
                     }
                     .foregroundColor(.white)
-                    .opacity(currentPage == 2 ? 1.0 : 0.5)
+                   
                 }
                 .padding(.horizontal, 40)
                 .padding(.top, 60)
-                
-                // 主要内容区域
-                TabView(selection: $currentPage) {
-                     Bucket_note(isSignSelected: $selected)
-                        .tag(1)
-                    // 第一页：签出现动画
-                    FortuneSignPageView(fortuneManager: fortuneManager, dreams: dreams)
-                        .tag(2)
-                    
-                    // 第二页：关键词页面
-                    FortuneKeywordsPageView(fortuneManager: fortuneManager)
-                        .tag(3)
-                    
-                    // 第三页：分析页面
-                    FortuneAnalysisPageView(fortuneManager: fortuneManager, dreams: dreams)
-                        .tag(4)
-                    FortuneNoteBox()
-                        .tag(5)
+                Spacer()
+                ZStack{
+                    myTapView
 
+                        
                 }
-
-                .tabViewStyle(PageTabViewStyle(indexDisplayMode: .never))
-                .gesture(
+                .frame(width:200, height: 300)
+                       .gesture(
                     DragGesture()
                         .onChanged { value in
                             dragOffset = value.translation
@@ -1751,16 +1755,85 @@ struct TellFortuneView: View {
                                 // 右滑，回到上一页
                                 withAnimation(.easeInOut(duration: 0.3)) {
                                     currentPage -= 1
+                                    print(currentPage)
                                 }
-                            } else if value.translation.width < -threshold && currentPage < 2 {
+                            } else if value.translation.width < -threshold && currentPage < 5 {
                                 // 左滑，进入下一页
                                 withAnimation(.easeInOut(duration: 0.3)) {
                                     currentPage += 1
+                                    print(currentPage)
                                 }
                             }
                             dragOffset = .zero
                         }
                 )
+                // ZStack{
+                //     myTapView
+                // }.background(Color.white)
+                //     .frame(height: 200)
+                //   .gesture(
+                //     DragGesture()
+                //         .onChanged { value in
+                //             dragOffset = value.translation
+                //         }
+                //         .onEnded { value in
+                //             let threshold: CGFloat = 50
+                //             if value.translation.width > threshold && currentPage > 0 {
+                //                 // 右滑，回到上一页
+                //                 withAnimation(.easeInOut(duration: 0.3)) {
+                //                     currentPage -= 1
+                //                 }
+                //             } else if value.translation.width < -threshold && currentPage < 2 {
+                //                 // 左滑，进入下一页
+                //                 withAnimation(.easeInOut(duration: 0.3)) {
+                //                     currentPage += 1
+                //                 }
+                //             }
+                //             dragOffset = .zero
+                //         }
+                // )
+                // // 主要内容区域
+                // TabView(selection: $currentPage) {
+                //      Bucket_note(isSignSelected: $selected)
+                //         .tag(1)
+                //     // 第一页：签出现动画
+                //     FortuneSignPageView(fortuneManager: fortuneManager, dreams: dreams)
+                //         .tag(2)
+                    
+                //     // 第二页：关键词页面
+                //     FortuneKeywordsPageView(fortuneManager: fortuneManager)
+                //         .tag(3)
+                    
+                //     // 第三页：分析页面
+                //     FortuneAnalysisPageView(fortuneManager: fortuneManager, dreams: dreams)
+                //         .tag(4)
+                //     FortuneNoteBox()
+                //         .tag(5)
+
+                // }
+                // .clipped(antialiased: false)
+                // .tabViewStyle(PageTabViewStyle(indexDisplayMode: .never))
+                // .gesture(
+                //     DragGesture()
+                //         .onChanged { value in
+                //             dragOffset = value.translation
+                //         }
+                //         .onEnded { value in
+                //             let threshold: CGFloat = 50
+                //             if value.translation.width > threshold && currentPage > 0 {
+                //                 // 右滑，回到上一页
+                //                 withAnimation(.easeInOut(duration: 0.3)) {
+                //                     currentPage -= 1
+                //                 }
+                //             } else if value.translation.width < -threshold && currentPage < 2 {
+                //                 // 左滑，进入下一页
+                //                 withAnimation(.easeInOut(duration: 0.3)) {
+                //                     currentPage += 1
+                //                 }
+                //             }
+                //             dragOffset = .zero
+                //         }
+                // )
                 
                 Spacer()
                 
@@ -1838,8 +1911,10 @@ struct TellFortuneView: View {
                 Button("BACK TO HOME") {
                     dismiss()
                 }
+                .frame(maxWidth: .infinity, maxHeight: 50)
+                .background(Color.gray)
                 .foregroundColor(.white)
-                .padding(.bottom, 40)
+//                .padding(.bottom, 40)
             }
         }
         .onAppear {
@@ -1932,7 +2007,7 @@ struct TellFortuneView: View {
             return [
                 ButtonInfo(
                     title: "转运",
-                    backgroundColor: Color.orange.opacity(0.8),
+                    backgroundColor: Color.gray,
                     textColor: .white,
                     width: buttonWidth * 0.45, // 两个按钮各占约45%宽度
                     action: {
@@ -1942,8 +2017,9 @@ struct TellFortuneView: View {
                 ),
                 ButtonInfo(
                     title: "预知运势",
-                    backgroundColor: Color.blue.opacity(0.8),
-                    textColor: .white,
+//                    backgroundColor: Color.blue.opacity(0.8),
+                    backgroundImage: "pink",
+                    textColor: .black,
                     width: buttonWidth * 0.45,
                     action: {
                         print("预知运势 button tapped")
@@ -2128,7 +2204,7 @@ struct FortuneSignPageView: View {
                     // 签的背景
                     RoundedRectangle(cornerRadius: 20)
                         .fill(Color.yellow.opacity(0.9))
-                        .frame(width: 280, height: 400)
+                        .frame(width: 280, height: 800)
                         .shadow(color: .black.opacity(0.3), radius: 10, x: 0, y: 5)
                         .scaleEffect(showSign ? 1.0 : 0.1)
                         .animation(.spring(response: 0.8, dampingFraction: 0.6), value: showSign)
